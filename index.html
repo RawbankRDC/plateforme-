@@ -876,6 +876,18 @@
       margin-top: 10px;
       text-align: center;
     }
+
+    .golden-reaction-area{margin-top:13px;padding-top:12px;border-top:1px solid var(--border)}
+    .golden-reaction-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:.82rem;font-weight:800;color:var(--blue-deep)}
+    .golden-reaction-open{border:1px solid rgba(20,70,160,.2);background:#edf3ff;color:var(--blue-deep);border-radius:999px;padding:8px 13px;font-weight:800;display:inline-flex;align-items:center;gap:7px;cursor:pointer}
+    .golden-reaction-counts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+    .golden-reaction-count{background:#f1f5fb;border:1px solid var(--border);border-radius:999px;padding:5px 9px;font-size:.82rem;color:var(--blue-deep)}
+    .golden-no-reactions{font-size:.75rem;color:var(--text-muted)}
+    .golden-emoji-picker{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px;margin-top:10px;padding:10px;background:#f5f8ff;border:1px solid var(--border);border-radius:13px}
+    .golden-emoji-picker[hidden]{display:none}
+    .golden-emoji-choice{border:1px solid #e0e7f2;background:#fff;border-radius:9px;min-height:39px;font-size:1.35rem;cursor:pointer}
+    .golden-emoji-choice:active{transform:scale(.92);background:#e7efff}
+    @media(max-width:420px){.golden-emoji-picker{grid-template-columns:repeat(6,minmax(0,1fr))}}
 </style>
 </head>
 <body>
@@ -1891,6 +1903,9 @@
       onSnapshot(qInv, (snap) => {
         activeInvestmentsCache = snap.docs.map(d => ({ id:d.id, ...d.data() }));
         renderActiveProducts(activeInvestmentsCache);
+        // À chaque ouverture/synchronisation, créer une demande unique pour chaque
+        // échéance de 24 h arrivée. Aucun solde n'est crédité côté utilisateur.
+        queueDueGoldenPayouts(activeInvestmentsCache).catch(err => console.warn("Demandes de revenus GOLDEN:", err));
       });
 
       // Les crédits journaliers affichés proviennent exclusivement des écritures serveur.
@@ -1979,6 +1994,60 @@
         }).join("");
       });
 
+      const GOLDEN_REACTION_EMOJIS = ["👍","❤️","😍","👏","🔥","🥰","😮","😢","🙏","🎉","💯","💪","🌟","🚀","🤝","💚","💙","⭐","🙌","🤩","😎","🥳","😘","😊","🫶","👌","🌹","☀️","⚡"];
+      const announcementReactionListeners = new Map();
+
+      window.toggleAnnouncementEmojiPicker = (announcementId) => {
+        const picker = document.getElementById("golden-reaction-picker-" + announcementId);
+        if (picker) picker.hidden = !picker.hidden;
+      };
+
+      window.chooseAnnouncementReaction = async (announcementId, emoji) => {
+        try {
+          if (!currentUser || !currentUser.uid) {
+            alert("Connectez-vous pour réagir à cette publication.");
+            return;
+          }
+          const reactionRef = doc(db, "announcements", announcementId, "reactions", currentUser.uid);
+          await setDoc(reactionRef, {
+            uid: currentUser.uid,
+            emoji,
+            updatedAt: serverTimestamp()
+          }, {merge:true});
+          const picker = document.getElementById("golden-reaction-picker-" + announcementId);
+          if (picker) picker.hidden = true;
+          const selected = document.getElementById("golden-my-reaction-" + announcementId);
+          if (selected) selected.textContent = emoji;
+        } catch (error) {
+          console.error("Réaction non enregistrée", error);
+          alert("Impossible d’enregistrer votre réaction. Vérifiez les règles Firestore.");
+        }
+      };
+
+      function listenToAnnouncementReactions(announcementId) {
+        if (announcementReactionListeners.has(announcementId)) return;
+        const reactionsRef = collection(db, "announcements", announcementId, "reactions");
+        const unsubscribe = onSnapshot(reactionsRef, (snap) => {
+          const counts = {};
+          let myEmoji = "";
+          snap.forEach(reactionDoc => {
+            const reaction = reactionDoc.data();
+            if (reaction.emoji) counts[reaction.emoji] = (counts[reaction.emoji] || 0) + 1;
+            if (currentUser && reactionDoc.id === currentUser.uid) myEmoji = reaction.emoji || "";
+          });
+          const countBox = document.getElementById("golden-reaction-counts-" + announcementId);
+          if (countBox) {
+            countBox.innerHTML = Object.entries(counts)
+              .sort((x,y) => y[1]-x[1])
+              .map(([emoji,count]) => `<span class="golden-reaction-count">${emoji} <b>${count}</b></span>`)
+              .join("") || '<span class="golden-no-reactions">Soyez le premier à réagir.</span>';
+          }
+          const mine = document.getElementById("golden-my-reaction-" + announcementId);
+          if (mine) mine.textContent = myEmoji || "😊";
+        }, error => console.warn("Réactions indisponibles", error));
+        announcementReactionListeners.set(announcementId, unsubscribe);
+      }
+
       const qAnn = query(collection(db, "announcements"), orderBy("createdAt", "desc"));
       onSnapshot(qAnn, (snap) => {
         const box = document.getElementById("announcements-list");
@@ -1987,6 +2056,10 @@
           box.innerHTML = `<div class="announcement-card" style="text-align:center"><i class="fa-regular fa-bell-slash" style="font-size:1.5rem;color:var(--text-muted)"></i><p style="margin-top:8px">Aucune annonce officielle pour le moment.</p></div>`;
           return;
         }
+        const activeIds = new Set(rows.map(a => a.id));
+        for (const [id, unsubscribe] of announcementReactionListeners) {
+          if (!activeIds.has(id)) { unsubscribe(); announcementReactionListeners.delete(id); }
+        }
         box.innerHTML = rows.map(a => `
           <article class="announcement-card">
             <div class="announcement-kicker"><i class="fa-solid fa-bullhorn"></i> Communication officielle GOLDEN</div>
@@ -1994,7 +2067,20 @@
             <h4>${safeText(a.title || "Information officielle")}</h4>
             <p>${safeText(a.content || a.body || "")}</p>
             <div class="announcement-date"><i class="fa-regular fa-clock"></i> ${safeText(formatDate(a.createdAt))}</div>
+            <div class="golden-reaction-area">
+              <div class="golden-reaction-top">
+                <span>💬 Réactions des membres</span>
+                <button type="button" class="golden-reaction-open" onclick="toggleAnnouncementEmojiPicker('${a.id}')">
+                  <span id="golden-my-reaction-${a.id}">😊</span> Réagir
+                </button>
+              </div>
+              <div class="golden-reaction-counts" id="golden-reaction-counts-${a.id}"><span class="golden-no-reactions">Chargement des réactions…</span></div>
+              <div class="golden-emoji-picker" id="golden-reaction-picker-${a.id}" hidden>
+                ${GOLDEN_REACTION_EMOJIS.map(emoji => `<button type="button" class="golden-emoji-choice" aria-label="Réagir ${emoji}" onclick="chooseAnnouncementReaction('${a.id}','${emoji}')">${emoji}</button>`).join("")}
+              </div>
+            </div>
           </article>`).join("");
+        rows.forEach(a => listenToAnnouncementReactions(a.id));
       }, error => console.warn("Annonces indisponibles", error));
 
       const qChat = query(collection(db, "chats", uid, "messages"), orderBy("createdAt", "asc"));
@@ -2203,6 +2289,39 @@
       const d = asDate(value);
       return d ? d.toLocaleString("fr-FR",{day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"}) : "En attente";
     }
+    const GOLDEN_DAY_MS = 24 * 60 * 60 * 1000;
+    const goldenPayoutQueueBusy = new Set();
+    async function queueDueGoldenPayouts(items) {
+      if (!currentUser) return;
+      for (const item of (items || [])) {
+        if (item.status !== "active" || !item.id || goldenPayoutQueueBusy.has(item.id)) continue;
+        const start = asDate(item.activatedAt || item.approvedAt || item.processedAt);
+        const duration = Math.max(1, Number(item.durationDays || 40));
+        if (!start) continue;
+        const elapsed = Math.min(duration, Math.max(0, Math.floor((Date.now() - start.getTime()) / GOLDEN_DAY_MS)));
+        if (elapsed < 1) continue;
+        goldenPayoutQueueBusy.add(item.id);
+        try {
+          for (let day = 1; day <= elapsed; day++) {
+            const requestId = `payout_${item.id}_day_${day}`;
+            const requestRef = doc(db, "dailyPayoutRequests", requestId);
+            const existing = await getDoc(requestRef);
+            if (existing.exists()) continue;
+            const dueAt = new Date(start.getTime() + day * GOLDEN_DAY_MS);
+            await setDoc(requestRef, {
+              investmentId: item.id, userId: item.userId, userName: item.userName || userData?.fullName || "",
+              phone: item.phone || userData?.phone || "", planName: item.planName || item.productName || "Produit GOLDEN",
+              amount: Number(item.dailyRate ?? item.dailyIncome ?? item.dailyRevenue ?? 0),
+              dayNumber: day, durationDays: duration, dueAt, status: "pending",
+              createdAt: serverTimestamp(), source: "golden_daily_cycle"
+            });
+          }
+        } finally {
+          goldenPayoutQueueBusy.delete(item.id);
+        }
+      }
+    }
+
     function renderActiveProducts(items) {
       const active = (items || []).filter(item => item.status === "active");
       const countEl = document.getElementById("stat-active-plans");
@@ -2214,20 +2333,37 @@
         return;
       }
       const now = Date.now();
+      const DAY_MS = 24 * 60 * 60 * 1000;
       container.innerHTML = active.map(item => {
         const duration = Math.max(1, Number(item.durationDays || 40));
         const startValue = item.activatedAt || item.approvedAt || item.createdAt;
         const startDate = asDate(startValue);
-        const nextDate = asDate(item.nextPayoutAt);
-        // currentDay / daysRemaining sont calculés côté serveur (pas à partir
-        // de l'horloge du téléphone). Valeurs de repli uniquement pour anciens dossiers.
-        const creditedDays = Number(item.creditedDays || 0);
-        const dayNumber = Math.min(duration, Math.max(1, Number(item.currentDay ?? item.dayNumber ?? (creditedDays + 1))));
-        const remainingDays = Math.max(0, Number(item.daysRemaining ?? (duration - dayNumber + 1)));
-        const progress = Math.min(100, Math.round((creditedDays / duration) * 100));
+        const storedNextDate = asDate(item.nextPayoutAt);
+        // L'affichage du cycle suit l'heure exacte d'activation : une journée
+        // complète est acquise toutes les 24 heures, même si le serveur n'a pas
+        // encore actualisé currentDay. Les revenus restent, eux, exclusivement
+        // ceux confirmés et enregistrés par le serveur.
+        const elapsedDays = startDate
+          ? Math.min(duration, Math.max(0, Math.floor((now - startDate.getTime()) / DAY_MS)))
+          : 0;
+        const creditedDays = Math.max(0, Number(item.creditedDays || 0));
+        const serverDay = Number(item.currentDay ?? item.dayNumber ?? 1);
+        const dayNumber = startDate
+          ? Math.min(duration, Math.max(1, elapsedDays + 1, Number.isFinite(serverDay) ? serverDay : 1))
+          : Math.min(duration, Math.max(1, serverDay || creditedDays + 1));
+        const remainingDays = startDate
+          ? Math.max(0, duration - elapsedDays)
+          : Math.max(0, Number(item.daysRemaining ?? (duration - dayNumber + 1)));
+        const progress = startDate
+          ? Math.min(100, Math.floor((elapsedDays / duration) * 10000) / 100)
+          : Math.min(100, Math.round((creditedDays / duration) * 100));
         const creditedTotal = Number(item.totalCredited || item.totalIncomeCredited || 0);
-        const finished = item.cycleCompleted === true || creditedDays >= duration || (startDate && now >= startDate.getTime()+duration*86400000);
-        let countdown = "Échéance non encore synchronisée";
+        const finished = item.cycleCompleted === true || creditedDays >= duration || (startDate && elapsedDays >= duration);
+        const computedNextDate = startDate ? new Date(startDate.getTime() + (elapsedDays + 1) * DAY_MS) : null;
+        const nextDate = storedNextDate && storedNextDate.getTime() > now
+          ? storedNextDate
+          : computedNextDate;
+        let countdown = "Date d’activation manquante";
         if (nextDate && !finished) {
           const diff = Math.max(0,nextDate.getTime()-now);
           const h = Math.floor(diff/3600000), m = Math.floor((diff%3600000)/60000), sec = Math.floor((diff%60000)/1000);
@@ -2250,8 +2386,8 @@
             <div class="product-meta-row"><span><i class="fa-solid fa-hourglass-half"></i> Temps avant échéance</span><strong class="countdown-value" data-next-payout="${safeText(item.nextPayoutAt?.seconds ? item.nextPayoutAt.seconds*1000 : (nextDate ? nextDate.getTime() : ""))}">${safeText(countdown)}</strong></div>
           </div>
           <div class="cycle-progress"><span style="width:${progress}%"></span></div>
-          <div class="cycle-line"><b>${progress}% du cycle crédité</b><b>${remainingDays} jour(s) restant(s)</b></div>
-          <div class="product-cycle-note"><i class="fa-solid fa-shield-halved"></i> L’heure anniversaire est fixée par le serveur à partir de l’activation approuvée. Le compteur est informatif ; seul un document de crédit confirmé par le serveur augmente les revenus réellement reçus. Aucun crédit n’est créé depuis ce navigateur.</div>
+          <div class="cycle-line"><b>${progress}% du cycle écoulé</b><b>${remainingDays} jour(s) restant(s)</b></div>
+          <div class="product-cycle-note"><i class="fa-solid fa-shield-halved"></i> La progression avance automatiquement toutes les 24 heures à partir de l’heure d’activation. Les jours et revenus réellement crédités ne changent qu’après confirmation du serveur ; cette barre indique le temps écoulé et ne garantit aucun paiement.</div>
         </article>`;
       }).join("");
     }
@@ -2276,6 +2412,15 @@
         </article>`;
       }).join("");
     }
+
+    // Actualise l'affichage du jour et de la barre sans écrire dans Firestore.
+    // Les crédits financiers restent gérés exclusivement côté serveur.
+    setInterval(() => {
+      if (Array.isArray(activeInvestmentsCache) && activeInvestmentsCache.length) {
+        renderActiveProducts(activeInvestmentsCache);
+        queueDueGoldenPayouts(activeInvestmentsCache).catch(err => console.warn("Demandes de revenus GOLDEN:", err));
+      }
+    }, 60000);
 
     // Le compte à rebours ne sert qu'à l'affichage. La Cloud Function est seule
     // responsable de vérifier les échéances et de créditer les portefeuilles.
