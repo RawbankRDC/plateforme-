@@ -832,7 +832,51 @@
       .active-product-meta .product-meta-row strong.countdown-value{font-size:.7rem!important}
     }
 
-  </style>
+  
+    .golden-download-card {
+      margin: 0 0 20px;
+      padding: 18px;
+      border: 1.5px solid rgba(212,175,55,.75);
+      border-radius: 18px;
+      background: linear-gradient(135deg, #ffffff 0%, #edf3ff 100%);
+      box-shadow: var(--shadow);
+    }
+    .golden-download-info {
+      display: flex;
+      align-items: center;
+      gap: 13px;
+      margin-bottom: 15px;
+    }
+    .golden-download-emoji {
+      width: 52px;
+      height: 52px;
+      flex: 0 0 52px;
+      display: grid;
+      place-items: center;
+      border-radius: 15px;
+      background: #e5edff;
+      font-size: 1.8rem;
+    }
+    .golden-download-info h3 {
+      color: var(--blue-deep);
+      font-size: 1rem;
+      margin-bottom: 4px;
+    }
+    .golden-download-info p, .golden-download-note {
+      color: var(--text-muted);
+      font-size: .8rem;
+      line-height: 1.5;
+    }
+    .golden-download-btn:disabled {
+      opacity: .85;
+      cursor: wait;
+      transform: none;
+    }
+    .golden-download-note {
+      margin-top: 10px;
+      text-align: center;
+    }
+</style>
 </head>
 <body>
 
@@ -1319,6 +1363,21 @@
         </div>
         <div class="golden-community-content"><span class="golden-community-platform" id="golden-community-platform"><i class="fa-brands fa-whatsapp"></i> WhatsApp</span><h3>Rejoignez les membres de GOLDEN</h3><p>Échangez avec la communauté et recevez les communications officielles de la plateforme.</p><a id="golden-community-join" class="golden-community-join" href="#" target="_blank" rel="noopener"><i class="fa-solid fa-arrow-up-right-from-square"></i> Cliquez ici pour rejoindre</a><p class="golden-community-note" id="golden-community-note">Le lien officiel sera disponible dès qu'il sera configuré par l'administration.</p></div>
       </div>
+
+      <section class="golden-download-card" aria-label="Télécharger l’application GOLDEN">
+        <div class="golden-download-info">
+          <span class="golden-download-emoji" aria-hidden="true">📲</span>
+          <div>
+            <h3>Télécharger l’application GOLDEN</h3>
+            <p>Installez GOLDEN directement sur votre téléphone Android.</p>
+          </div>
+        </div>
+        <button type="button" id="golden-download-btn" class="btn btn-primary golden-download-btn" onclick="downloadGoldenApp()">
+          <span class="golden-download-icon" aria-hidden="true">📥</span>
+          <span id="golden-download-label">Télécharger l’application</span>
+        </button>
+        <p class="golden-download-note" id="golden-download-note" role="status">Le téléchargement démarrera après votre clic.</p>
+      </section>
 
       <h3 style="font-size:1rem; margin-bottom:10px; color:var(--blue-deep);"><i class="fa-solid fa-user-gear"></i> Paramètres du compte</h3>
       <div class="stat-card" style="margin-bottom:18px;">
@@ -2701,6 +2760,35 @@
       if (viewId === "support" && currentUser) markGoldenSupportMessagesRead(currentUser.uid);
       window.scrollTo({ top: 0, behavior: "smooth" });
     };
-  </script>
+  
+    // Téléchargement de l’application Android GOLDEN depuis le dépôt officiel fourni.
+    window.downloadGoldenApp = () => {
+      const button = document.getElementById("golden-download-btn");
+      const label = document.getElementById("golden-download-label");
+      const note = document.getElementById("golden-download-note");
+      if (!button || button.disabled) return;
+
+      button.disabled = true;
+      button.innerHTML = '<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i><span id="golden-download-label">Préparation du téléchargement…</span>';
+      if (note) note.textContent = "Connexion au fichier APK… Le téléchargement devrait apparaître dans les notifications de votre téléphone.";
+
+      const apkUrl = "https://github.com/RawbankRDC/Apk/raw/refs/heads/main/index.apk";
+      const downloadLink = document.createElement("a");
+      downloadLink.href = apkUrl;
+      downloadLink.download = "GOLDEN.apk";
+      downloadLink.rel = "noopener";
+      downloadLink.style.display = "none";
+      document.body.appendChild(downloadLink);
+      downloadLink.click();
+      downloadLink.remove();
+
+      window.setTimeout(() => {
+        button.disabled = false;
+        button.innerHTML = '<span class="golden-download-icon" aria-hidden="true">📥</span><span id="golden-download-label">Télécharger l’application</span>';
+        if (note) note.textContent = "Si le téléchargement ne démarre pas, vérifiez les notifications ou réessayez.";
+      }, 5000);
+    };
+
+</script>
 </body>
 </html>
