@@ -1272,46 +1272,16 @@
 
       <div class="stat-card" style="margin-bottom:20px;">
         <form id="deposit-form">
-          <label style="display:block; font-size:0.85rem; color:var(--text-main); font-weight:600; margin-bottom:8px;">1. Choisissez votre réseau Mobile Money :</label>
-          <div class="network-grid" id="deposit-networks">
-            <div class="network-option selected" data-network="Airtel Money" onclick="selectNetwork('deposit', this)">
-              <span class="network-dot" style="background:#ef4444;"></span> Airtel Money
-            </div>
-            <div class="network-option" data-network="Orange Money" onclick="selectNetwork('deposit', this)">
-              <span class="network-dot" style="background:#f97316;"></span> Orange Money
-            </div>
-            <div class="network-option" data-network="Vodacom M-Pesa" onclick="selectNetwork('deposit', this)">
-              <span class="network-dot" style="background:#dc2626;"></span> Vodacom M-Pesa
-            </div>
-          </div>
-
-          <div class="golden-recipient-card">
-            <div class="golden-recipient-info">
-              <span class="golden-recipient-kicker"><i class="fa-solid fa-circle-info"></i> Bénéficiaire du dépôt</span>
-              <strong id="selected-dep-net-label">Airtel Money</strong>
-              <span class="golden-recipient-name" id="deposit-recipient-name">GOLDEN SARL</span>
-              <b class="golden-recipient-number" id="deposit-recipient-number">Numéro à configurer</b>
-            </div>
-            <button type="button" class="btn btn-primary golden-copy-btn" onclick="copyDepositNumber()"><i class="fa-regular fa-copy"></i> Copier le numéro</button>
-            <small>Effectuez le transfert puis saisissez la référence SMS de la transaction.</small>
-          </div>
-
           <div class="form-group">
-            <label>💵 Montant du dépôt (FC - Min. 8 000 FC)</label>
-            <input type="number" id="dep-amount" class="form-control" placeholder="Ex: 20000" min="8000" step="100" required>
+            <label for="dep-amount">💵 Montant du dépôt (FC)</label>
+            <input type="number" id="dep-amount" class="form-control" placeholder="Ex : 20000" min="200" step="1" required>
           </div>
-
           <div class="form-group">
-            <label>📱 Numéro de téléphone de l'expéditeur</label>
-            <input type="tel" id="dep-sender-phone" class="form-control" placeholder="+243..." required>
+            <label for="dep-sender-phone">📱 Votre numéro Mobile Money</label>
+            <input type="tel" id="dep-sender-phone" class="form-control" placeholder="Ex : +243 9XX XXX XXX" inputmode="tel" autocomplete="tel" required>
           </div>
-
-          <div class="form-group">
-            <label>🧾 Numéro / Référence de transaction (SMS reçu)</label>
-            <input type="text" id="dep-tx-id" class="form-control" placeholder="Ex: MP261128.1432.A9821" required>
-          </div>
-
-          <button type="submit" class="btn btn-primary">Confirmer le dépôt ✅</button>
+          <p style="font-size:.84rem;color:var(--text-muted);margin:8px 0 16px;">Après avoir appuyé sur le bouton, vous serez redirigé vers la page sécurisée XPay. Vous y choisirez le moyen de paiement disponible et terminerez le paiement.</p>
+          <button type="submit" class="btn btn-primary" style="width:100%;"><i class="fa-solid fa-arrow-right-to-bracket"></i> FAIRE UN DÉPÔT</button>
         </form>
       </div>
 
@@ -1641,7 +1611,9 @@
   </div>
 
   <!-- LOGIQUE BACKEND FIREBASE EN TEMPS RÉEL -->
-  <script type="module">
+  <script src="https://x-pay.dev/pay.js"></script>
+
+<script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
     import {
       getAuth, onAuthStateChanged, updatePassword, createUserWithEmailAndPassword,
@@ -1683,7 +1655,6 @@
 
     let currentUser = null;
     let userData = null;
-    let selectedDepositNetwork = "Airtel Money";
     let selectedWithdrawNetwork = "Airtel Money";
     let allTransactions = [];
     // Les collections métier sont la source de vérité des demandes : elles restent
@@ -2162,7 +2133,15 @@
         }
         container.innerHTML = snap.docs.map(d => {
           const item = d.data();
-          return renderTxCard(`Dépôt ${item.network}`, "", item.amount, item.status, item.createdAt, {"Numéro expéditeur": item.senderPhone, "Référence transaction": item.txId, "Réseau": item.network});
+          // Le statut "Réussi" doit être écrit par le backend après confirmation XPay.
+          // Ne jamais déduire un paiement réussi d'un événement JavaScript côté navigateur.
+          const depositTitle = item.title || "Dépôt GOLDEN";
+          const depositAmount = Number(item.amountFC ?? item.amount ?? 0);
+          const details = {
+            "Numéro Mobile Money": item.phone || item.senderPhone,
+            "Référence XPay": item.xpayOrderId || item.xpayReference || item.reference || item.txId
+          };
+          return renderTxCard(depositTitle, "", depositAmount, item.status || item.paymentStatus, item.createdAt, details);
         }).join("");
       });
 
@@ -2865,11 +2844,7 @@
       parent.querySelectorAll(".network-option").forEach(opt => opt.classList.remove("selected"));
       el.classList.add("selected");
       const net = el.getAttribute("data-network");
-      if (context === "deposit") {
-        selectedDepositNetwork = net;
-        document.getElementById("selected-dep-net-label").textContent = net;
-        renderGoldenSettings();
-      } else {
+      if (context === "withdraw") {
         selectedWithdrawNetwork = net;
       }
     };
@@ -2877,52 +2852,110 @@
     const goldenFormLocks = new WeakSet();
     document.getElementById("deposit-form").addEventListener("submit", async (e) => {
       e.preventDefault();
-      if (goldenFormLocks.has(e.currentTarget)) return;
-      goldenFormLocks.add(e.currentTarget);
-      const submitBtn=e.currentTarget.querySelector('[type="submit"]'); if(submitBtn) submitBtn.disabled=true;
+      const form = e.currentTarget;
+      if (goldenFormLocks.has(form)) return;
+      goldenFormLocks.add(form);
+      const submitBtn = form.querySelector('[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
       if (!currentUser || !userData) {
-        goldenFormLocks.delete(e.currentTarget); if(submitBtn)submitBtn.disabled=false;
-        return showToast("⚠️ Session Firebase requise pour enregistrer un dépôt.");
+        goldenFormLocks.delete(form);
+        if (submitBtn) submitBtn.disabled = false;
+        return showToast("Veuillez vous connecter pour effectuer un dépôt.");
       }
-      const amount = parseFloat(document.getElementById("dep-amount").value);
-      const senderPhone = document.getElementById("dep-sender-phone").value.trim();
-      const txId = document.getElementById("dep-tx-id").value.trim();
 
-      showGoldenLoading("Envoi de votre dépôt", "Enregistrement de votre demande…");
+      const amount = Number(document.getElementById("dep-amount").value);
+      const phone = document.getElementById("dep-sender-phone").value.trim();
+      if (!Number.isFinite(amount) || amount < 200 || !/^\+?243[0-9]{9}$/.test(phone.replace(/[\s-]/g, ""))) {
+        goldenFormLocks.delete(form);
+        if (submitBtn) submitBtn.disabled = false;
+        return showToast("Vérifiez le montant (minimum 200 FC) et le numéro au format +243XXXXXXXXX.");
+      }
+
+      showGoldenLoading("Ouverture de XPay", "Préparation de votre paiement sécurisé…");
       try {
-        await addDoc(collection(db, "deposits"), {
+        // Une demande en attente est créée pour l'historique et le suivi administratif.
+        // La confirmation visible dans le navigateur ne constitue PAS une preuve de paiement.
+        const depositRef = doc(collection(db, "deposits"));
+        const reference = "GOLDEN-" + depositRef.id;
+        await setDoc(depositRef, {
           userId: currentUser.uid,
-          userName: userData.fullName,
-          userUniqueId: userData.uniqueId,
-          network: selectedDepositNetwork,
-          amount,
-          senderPhone,
-          txId,
+          userName: userData.fullName || "Membre GOLDEN",
+          userUniqueId: userData.uniqueId || "",
+          amount: amount,
+          amountFC: amount,
+          phone: phone.replace(/[\s-]/g, ""),
+          paymentProvider: "xpay",
+          xpayReference: reference,
+          paymentStatus: "awaiting_payment",
           status: "pending",
           createdAt: serverTimestamp()
         });
 
-        await addDoc(collection(db, "transactions"), {
-          userId: currentUser.uid,
-          type: "deposit",
-          title: `Dépôt ${selectedDepositNetwork}`,
-          amount,
-          reference: txId,
-          network: selectedDepositNetwork,
-          phone: senderPhone,
-          senderPhone,
-          status: "pending",
-          createdAt: serverTimestamp()
-        });
-
-        e.target.reset();
         hideGoldenLoading();
-        showToast("Votre dépôt est enregistré et en attente de vérification.");
-        navigate("history");
+        if (!window.XPay || typeof window.XPay.bind !== "function") {
+          throw new Error("Le module XPay ne s'est pas chargé. Actualisez la page puis réessayez.");
+        }
+
+        const xpayButton = document.createElement("button");
+        xpayButton.type = "button";
+        xpayButton.hidden = true;
+        xpayButton.setAttribute("data-xpay", "");
+        xpayButton.setAttribute("data-key", "xpb_live_abdd2123105b4afca29281a8552aeb69");
+        xpayButton.setAttribute("data-amount", String(Math.round(amount * 100)));
+        xpayButton.setAttribute("data-currency", "CDF");
+        xpayButton.setAttribute("data-description", "Dépôt GOLDEN");
+        xpayButton.setAttribute("data-reference", reference);
+        document.body.appendChild(xpayButton);
+        window.XPay.bind(xpayButton);
+
+        // Le retour du widget est un signal d'interface seulement.
+        // Il place le dépôt dans la file de vérification admin, sans créditer le solde.
+        const showDepositNotice = (message, isSuccess = false) => {
+          let notice = document.getElementById("golden-deposit-notice");
+          if (!notice) {
+            notice = document.createElement("div");
+            notice.id = "golden-deposit-notice";
+            notice.style.cssText = "position:fixed;z-index:99999;left:16px;right:16px;top:18px;padding:16px 18px;border-radius:14px;box-shadow:0 8px 30px #0003;font-weight:700;text-align:center;font-size:15px;";
+            document.body.appendChild(notice);
+          }
+          notice.style.background = isSuccess ? "#fff4cf" : "#e8f1ff";
+          notice.style.color = isSuccess ? "#765400" : "#16427a";
+          notice.textContent = message;
+          notice.style.display = "block";
+          clearTimeout(window.__goldenDepositNoticeTimer);
+          window.__goldenDepositNoticeTimer = setTimeout(() => { notice.style.display = "none"; }, 10000);
+        };
+
+        xpayButton.addEventListener("xpay:success", async (event) => {
+          const orderId = event?.detail?.orderId || event?.detail?.order_id || "";
+          try {
+            await updateDoc(depositRef, {
+              paymentStatus: "customer_confirmed",
+              paymentConfirmationReported: true,
+              xpayOrderId: String(orderId || reference),
+              status: "pending_admin",
+              confirmationReportedAt: serverTimestamp()
+            });
+            showDepositNotice("Paiement signalé comme réussi. Votre dépôt est en cours de vérification par GOLDEN.", true);
+          } catch (updateError) {
+            console.error("Impossible de signaler le retour XPay :", updateError);
+            showDepositNotice("Paiement retourné par XPay. Vérification en attente ; contactez le support si le statut ne change pas.");
+          }
+        });
+        xpayButton.addEventListener("xpay:failed", (event) => {
+          showDepositNotice("Paiement non confirmé par XPay. Aucun crédit n'a été effectué.", false);
+        });
+        xpayButton.click();
+        form.reset();
+        showToast("Terminez le paiement sur XPay. Le dépôt sera ensuite présenté à l'administration pour vérification.");
       } catch (err) {
         hideGoldenLoading();
-        showToast("Erreur lors de l'envoi : " + err.message);
-      } finally { goldenFormLocks.delete(e.currentTarget); if(submitBtn) submitBtn.disabled=false; }
+        console.error("Erreur d'ouverture XPay :", err);
+        showToast("Impossible d'ouvrir XPay : " + (err?.message || "vérifiez votre connexion."));
+      } finally {
+        goldenFormLocks.delete(form);
+        if (submitBtn) submitBtn.disabled = false;
+      }
     });
 
     window.calculateWithdrawNet = () => {
@@ -3024,8 +3057,8 @@
       const uid = currentUser?.uid;
       if (!uid) return;
       const sourceDeposits = historyDeposits.map(item => ({
-        ...item, type: "deposit", title: item.title || `Dépôt ${item.network || "Mobile Money"}`,
-        reference: item.reference || item.txId || item.id
+        ...item, type: "deposit", title: item.title || "Dépôt GOLDEN",
+        reference: item.reference || item.xpayOrderId || item.xpayReference || item.txId || item.id
       }));
       const sourceWithdrawals = historyWithdrawals.map(item => ({
         ...item, type: "withdrawal", title: item.title || `Retrait ${item.network || "Mobile Money"}`,
@@ -3112,7 +3145,7 @@
       container.innerHTML = sorted.map(t => {
         const type = String(t.type || "operation").toLowerCase();
         const isDep = type === "deposit", isWit = type === "withdrawal", isCom = type === "commission", isInv = type === "investment", isBonus = type === "bonus";
-        const title = t.title || (isDep ? "Dépôt Mobile Money" : isWit ? "Retrait Mobile Money" : isCom ? "Commission reçue" : isInv ? "Investissement" : isBonus ? "Bonus reçu" : "Opération");
+        const title = t.title || (isDep ? "Dépôt GOLDEN" : isWit ? "Retrait Mobile Money" : isCom ? "Commission reçue" : isInv ? "Investissement" : isBonus ? "Bonus reçu" : "Opération");
         const details = {};
         if (isDep) {
           details["Réseau"] = t.network;
